@@ -59,7 +59,8 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                     header("Location: member.php");
                     exit();
                 } else {
-                    $error_message = "อีเมลหรึอรหัสผ่านไม่ถูกต้อง";
+                    // $error_message = "อีเมลหรึอรหัสผ่านไม่ถูกต้อง";
+                    $error_message = $email . $password_input;
                 }
             } else {
                 // 2. ถ้าไม่พบในตาราง 'member' ให้ตรวจสอบในตาราง 'librarystaff'

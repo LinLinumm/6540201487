@@ -159,7 +159,7 @@ $conn->close();
     </div>
 
     <div class="container">
-        <h2>แผงควบคุมหลัก</h2>
+        <h2>หน้าหลัก</h2>
 
         <div class="dashboard-grid">
             <a href="admin_check_rooms.php" class="dashboard-card">
@@ -174,11 +174,15 @@ $conn->close();
                 <i class="fas fa-tasks"></i>
                 <h3>จัดการห้อง</h3>
             </a>
+            <a href="admin_manage_members.php" class="dashboard-card">
+                <i class="fas fa-users-cog"></i>
+                <h3>จัดการสมาชิก</h3>
+            </a>
             <a href="admin_opening_hours.php" class="dashboard-card">
                 <i class="fas fa-clock"></i>
                 <h3>วันเปิด-ปิด และเวลาทำการ</h3>
             </a>
-            <a href="admin_checkin.php" class="dashboard-card">
+            <a href="admin_checkin_new.php" class="dashboard-card">
                 <i class="fas fa-sign-in-alt"></i>
                 <h3>เช็คอิน</h3>
             </a>

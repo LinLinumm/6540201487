@@ -413,7 +413,7 @@ $conn->close();
                 <a href="#" class="dropbtn" onclick="toggleDropdown()">เมนู <i class="fas fa-caret-down"></i></a>
                 <div id="dropdownContent" class="dropdown-content">
                     <a href="member.php">หน้าหลัก</a>
-                    <a href="search_rooms.php">ค้นหาห้อง</a>
+                    <a href="search_rooms_new.php">ค้นหาห้อง</a>
                     <a href="closure_status.php">วันเปิด-ปิด</a>
                     <a href="profile.php">ข้อมูลส่วนตัว</a>
                     <a href="logout.php">ออกจากระบบ</a>
@@ -423,7 +423,7 @@ $conn->close();
     </div>
 
     <div class="container">
-        <form action="search_rooms.php" method="GET" class="search-form">
+        <form action="search_rooms_new.php" method="GET" class="search-form">
             <input type="text" name="query" placeholder="ค้นหาด้วยชื่อห้องหรือหมายเลขห้อง" value="<?= htmlspecialchars($search_query) ?>">
             <button type="submit">ค้นหา</button>
         </form>

@@ -13,17 +13,20 @@ if (!isset($_SESSION['user_email'])) {
 // ตัวอย่าง:
 // $conn = new mysqli("localhost", "Project", "6540201487", "project");
 // if ($conn->connect_error) { die("Connection failed: " . $conn->connect_error); }
+// *** สมมติว่าไฟล์ db_connect.php มีอยู่จริง ***
 include 'db_connect.php';
 
 // ดึงข้อมูลผู้ใช้จากฐานข้อมูล
 $user_email = $_SESSION['user_email'];
 
-// SQL Query เพื่อดึงข้อมูลสมาชิก
-// *** ตรวจสอบว่าคอลัมน์ 'student_id' และ 'Email' สะกดถูกต้อง ***
-$sql_user = "SELECT student_id, name_prefix, first_name, last_name FROM member WHERE Email = ?";
+// 💡 NEW: เพิ่มตัวแปรสำหรับสถานะและเหตุผล
+$user_status = 'active';
+$deactivation_reason = '';
+
+// 💡 MODIFIED: SQL Query เพื่อดึงข้อมูลสมาชิก (เพิ่ม status และ deactivation_reason)
+$sql_user = "SELECT student_id, name_prefix, first_name, last_name, status, deactivation_reason FROM member WHERE Email = ?";
 $stmt_user = $conn->prepare($sql_user);
 
-// *** ตรวจสอบความล้มเหลวของ prepare() ***
 if ($stmt_user === false) {
     die("Error preparing user SQL: " . $conn->error);
 }
@@ -38,16 +41,36 @@ if ($result_user->num_rows > 0) {
     $row_user = $result_user->fetch_assoc();
     $user_id = $row_user['student_id'];
     $user_name = trim($row_user['name_prefix'] . ' ' . $row_user['first_name'] . ' ' . $row_user['last_name']);
+
+    // 💡 NEW: ดึงค่าสถานะและเหตุผล
+    $user_status = $row_user['status'] ?? 'active';
+    $deactivation_reason = $row_user['deactivation_reason'] ?? '';
 }
 $stmt_user->close();
 
-// ดึงข้อมูลการจองปัจจุบันของผู้ใช้
+// ดึงข้อมูลการจองปัจจุบันของผู้ใช้ (ที่ยัง Active และยังไม่หมดอายุ/ใช้งานอยู่)
 $current_reservation = null;
-if (!empty($user_id)) {
-    // *** ใช้ cancel_status='Active' ในการค้นหาการจองปัจจุบัน ***
-    $sql_res = "SELECT r.*, sr.room_name FROM reservations r 
-                JOIN study_rooms sr ON r.room_id = sr.room_id 
-                WHERE r.Email = ? AND r.cancel_status = 'Active'
+$target_timestamp_ms = 0;
+$status_text = "";
+$countdown_type = ""; // 'checkin_expiry' หรือ 'checkout'
+
+if (!empty($user_email)) {
+    // 🟢 NEW LOGIC: ดึงการจองที่ยัง Active และยังไม่หมดเวลา (ใช้ Logic คล้าย search_rooms_new.php)
+    $sql_res = "SELECT 
+                    r.*, 
+                    sr.room_name 
+                FROM 
+                    reservations r 
+                JOIN 
+                    study_rooms sr ON r.room_id = sr.room_id 
+                WHERE 
+                    r.Email = ? AND r.cancel_status = 'Active'
+                    AND (
+                        /* Case 1: ห้องที่ถูกจองแต่ยังไม่ได้เช็คอิน (และยังไม่หมดเวลา 15 นาที) */
+                        (r.checkin_completed_at IS NULL AND STR_TO_DATE(CONCAT(r.checkin_date, ' ', r.checkin_time), '%Y-%m-%d %H:%i:%s') + INTERVAL 15 MINUTE > NOW())
+                        /* Case 2: ห้องที่เช็คอินแล้ว (กำลังใช้งาน) */
+                        OR r.checkin_completed_at IS NOT NULL
+                    )
                 ORDER BY r.reservation_id DESC LIMIT 1";
     $stmt_res = $conn->prepare($sql_res);
 
@@ -61,19 +84,30 @@ if (!empty($user_id)) {
 
     if ($result_res->num_rows > 0) {
         $current_reservation = $result_res->fetch_assoc();
+
+        // 🟢 NEW LOGIC: กำหนดสถานะและเวลาเป้าหมาย
+        $is_checked_in = !empty($current_reservation['checkin_completed_at']);
+
+        if ($is_checked_in) {
+            // สถานะ: กำลังใช้งาน (นับถอยหลังถึงเวลา Checkout)
+            $checkout_datetime_str = $current_reservation['checkin_date'] . ' ' . $current_reservation['checkout_time'];
+            $target_timestamp_ms = strtotime($checkout_datetime_str) * 1000;
+            $status_text = 'กำลังใช้งาน (Check-in แล้ว)';
+            $countdown_type = 'checkout';
+        } else {
+            // สถานะ: รอ Check-in (นับถอยหลังถึง 15 นาทีหมดอายุ)
+            $checkin_datetime_str = $current_reservation['checkin_date'] . ' ' . $current_reservation['checkin_time'];
+            $checkin_timestamp = strtotime($checkin_datetime_str);
+            // ใช้เวลาเริ่มต้นจอง + 15 นาทีเป็นเวลาหมดอายุ
+            $target_timestamp_ms = ($checkin_timestamp + (15 * 60)) * 1000;
+            $status_text = 'รอ Check-in (หมดอายุใน 15 นาที)';
+            $countdown_type = 'checkin_expiry';
+        }
     }
     $stmt_res->close();
 }
 
 $conn->close();
-
-// กำหนดตัวแปรสำหรับ JavaScript
-$checkout_timestamp = 0;
-if ($current_reservation && isset($current_reservation['checkout_time'])) {
-    $checkout_timestamp = strtotime($current_reservation['checkout_time']) * 1000;
-}
-// Note: หากฐานข้อมูลใช้ end_time เป็นเวลาสิ้นสุด ควรเปลี่ยนเป็น $current_reservation['end_time']
-// แต่ในโค้ดนี้ใช้ checkout_time ตามโครงสร้างเดิมของ member.php
 
 ?>
 <!DOCTYPE html>
@@ -86,6 +120,7 @@ if ($current_reservation && isset($current_reservation['checkout_time'])) {
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.3/css/all.min.css">
     <style>
         /* สไตล์ CSS ของคุณที่นี่ */
+        /* ... (CSS ส่วนอื่น ๆ คงเดิม) ... */
         body {
             font-family: Arial, sans-serif;
             background-color: #f4f4f4;
@@ -215,6 +250,13 @@ if ($current_reservation && isset($current_reservation['checkout_time'])) {
             color: #d32f2f;
             margin-top: 10px;
         }
+
+        /* 🟢 NEW: สไตล์เพิ่มเติมสำหรับสถานะรอ Check-in */
+        .status-waiting {
+            color: #d89e00;
+            /* สีส้มอมเหลือง */
+            font-weight: bold;
+        }
     </style>
 </head>
 
@@ -227,7 +269,7 @@ if ($current_reservation && isset($current_reservation['checkout_time'])) {
                 <a href="#" class="dropbtn" onclick="toggleDropdown()">เมนู <i class="fas fa-caret-down"></i></a>
                 <div id="dropdownContent" class="dropdown-content">
                     <a href="member.php">หน้าหลัก</a>
-                    <a href="search_rooms.php">ค้นหาห้อง</a>
+                    <a href="search_rooms_new.php">ค้นหาห้อง</a>
                     <a href="closure_status.php">วันเปิด-ปิด</a>
                     <a href="profile.php">ข้อมูลส่วนตัว</a>
                     <a href="logout.php">ออกจากระบบ</a>
@@ -239,7 +281,17 @@ if ($current_reservation && isset($current_reservation['checkout_time'])) {
     <div class="container">
         <h2>ยินดีต้อนรับเข้าสู่ระบบจองห้องศึกษา</h2>
 
+        <?php if ($user_status === 'deactivated'): ?>
+            <div class="alert alert-danger" style="background-color: #f8d7da; color: #721c24; border: 1px solid #f5c6cb; padding: 15px; margin-bottom: 20px; border-radius: 5px; text-align: center;">
+                <h4 style="margin-top: 0; color: #721c24;"><i class="fas fa-ban"></i> **บัญชีถูกระงับการใช้งาน**</h4>
+                <p>คุณไม่สามารถทำการจองห้องได้เนื่องจากบัญชีนี้ถูกระงับสถานะสมาชิก</p>
+                <p style="font-size: 1.1em;"><strong>สาเหตุ:</strong> <?php echo htmlspecialchars($deactivation_reason); ?></p>
+                <p>โปรดติดต่อเจ้าหน้าที่ห้องสมุดเพื่อสอบถามรายละเอียดเพิ่มเติม</p>
+            </div>
+        <?php endif; ?>
+
         <?php
+        // ... (ส่วนการแสดง Message และ User ID Warning คงเดิม) ...
         if (isset($_GET['message']) && isset($_GET['status_type'])) {
             $message = htmlspecialchars($_GET['message']);
             $status_type = htmlspecialchars($_GET['status_type']); // success, error, warning
@@ -278,50 +330,57 @@ if ($current_reservation && isset($current_reservation['checkout_time'])) {
         <?php endif; ?>
 
         <?php if ($current_reservation):
-            // ใช้ column names ที่น่าจะถูกต้อง
-            $start_time = $current_reservation['checkin_time'] ?? $current_reservation['booking_time'];
-            // ใช้ end_time จากการจอง เพื่อให้สอดคล้องกับ extend_reservation.php
-            $end_time = $current_reservation['end_time'] ?? $current_reservation['checkout_time'] ?? 'N/A';
-            $status_text = ($current_reservation['cancel_status'] == 'Active' ? 'กำลังใช้งาน' : htmlspecialchars($current_reservation['cancel_status']));
+            // ใช้ข้อมูลจาก $current_reservation ที่ดึงมาใหม่
+            $start_time = $current_reservation['checkin_time'];
+            $end_time = $current_reservation['checkout_time'];
 
-            // ใช้ end_time ในการกำหนด checkout_timestamp เพื่อความสอดคล้อง
-            $checkout_timestamp = strtotime($end_time) * 1000;
+            // 🟢 NEW: ใช้สถานะที่คำนวณไว้ด้านบน
+            $is_waiting_checkin = ($countdown_type === 'checkin_expiry');
+            $status_class = $is_waiting_checkin ? 'status-waiting' : ''; // ใช้สไตล์เตือนสำหรับรอ Check-in
         ?>
             <div class="content-card">
-                <h3><i class="fas fa-clock"></i> การจองห้องปัจจุบัน</h3>
+                <h3><i class="fas <?= $is_waiting_checkin ? 'fa-hourglass-half' : 'fa-clock' ?>"></i> การจองห้องปัจจุบัน</h3>
                 <div class="reservation-info">
                     <p><strong>ห้อง:</strong> <?= htmlspecialchars($current_reservation['room_name']) ?> (<?= htmlspecialchars($current_reservation['room_id']) ?>)</p>
-                    <p><strong>เริ่มต้น:</strong> <?= date('Y-m-d H:i น.', strtotime($start_time)) ?></p>
-                    <p><strong>สิ้นสุด:</strong> <?= date('Y-m-d H:i น.', strtotime($end_time)) ?></p>
-                    <p><strong>สถานะ:</strong> <?= $status_text ?></p>
+                    <p><strong>เริ่มต้น:</strong> <?= date('Y-m-d H:i น.', strtotime($current_reservation['checkin_date'] . ' ' . $start_time)) ?></p>
+                    <p><strong>สิ้นสุด:</strong> <?= date('Y-m-d H:i น.', strtotime($current_reservation['checkin_date'] . ' ' . $end_time)) ?></p>
+                    <p><strong>สถานะ:</strong> <span class="<?= $status_class ?>"><?= $status_text ?></span></p>
                 </div>
 
-                <?php if ($checkout_timestamp > 0): ?>
-                    <div id="countdown-display" class="countdown-display"></div>
+                <?php if ($target_timestamp_ms > 0): ?>
+                    <div id="countdown-display"
+                        class="countdown-display"
+                        data-timestamp="<?= $target_timestamp_ms ?>"
+                        data-countdown-type="<?= $countdown_type ?>">
+                        เหลือเวลา: กำลังโหลด...
+                    </div>
                 <?php endif; ?>
 
                 <?php
-                // ตรวจสอบว่ามีคอลัมน์สำหรับการ Check-in แยกหรือไม่
-                if (!empty($current_reservation['checkin_time']) && $current_reservation['cancel_status'] == 'Active' && strtotime($current_reservation['checkin_time']) === strtotime($current_reservation['booking_time'])):
+                // 🟢 NEW LOGIC: แสดงปุ่ม Check-in เฉพาะเมื่ออยู่ในสถานะ "รอ Check-in" เท่านั้น
+                if ($is_waiting_checkin):
                 ?>
-                    <a href="checkin.php?id=<?= $current_reservation['reservation_id'] ?>" class="action-button" style="background-color: #28a745;">
-                        <i class="fas fa-sign-in-alt"></i> ยืนยันเข้าใช้งาน (Check-in)
-                    </a>
                 <?php endif; ?>
 
-                <form action="extend_reservation.php" method="POST" style="display: inline-block;">
-                    <input type="hidden" name="reservation_id" value="<?= htmlspecialchars($current_reservation['reservation_id']) ?>">
-                    <button type="submit" class="action-button" style="background-color: #2acb45; border: none; cursor: pointer;">
-                        <i class="fas fa-times-circle"></i> ขอเพิ่มเวลาการใช้งานห้อง
-                    </button>
-                </form>
+                <?php
+                // 🟢 NEW LOGIC: แสดงปุ่มขอเพิ่มเวลาเฉพาะเมื่อ Check-in แล้ว (กำลังใช้งาน)
+                if (!$is_waiting_checkin && $current_reservation['checkin_completed_at']):
+                ?>
+                    <form action="extend_reservation.php" method="POST" style="display: inline-block;">
+                        <input type="hidden" name="reservation_id" value="<?= htmlspecialchars($current_reservation['reservation_id']) ?>">
+                        <button type="submit" class="action-button" style="background-color: #00796b; border: none; cursor: pointer;">
+                            <i class="fas fa-plus-circle"></i> ขอเพิ่มเวลาการใช้งานห้อง
+                        </button>
+                    </form>
+                <?php endif; ?>
+
             </div>
         <?php else: ?>
             <div class="content-card">
                 <i class="fas fa-info-circle" style="color: #00796b; font-size: 3em; margin-bottom: 10px;"></i>
                 <p>คุณไม่มีการจองที่กำลังใช้งานอยู่</p>
                 <p>สามารถค้นหาและจองห้องเพื่อใช้บริการได้เลย</p>
-                <a href="search_rooms.php" class="action-button">ค้นหาและจองห้อง</a>
+                <a href="search_rooms_new.php" class="action-button">ค้นหาและจองห้อง</a>
             </div>
         <?php endif; ?>
     </div>
@@ -343,34 +402,64 @@ if ($current_reservation && isset($current_reservation['checkout_time'])) {
             }
         }
 
-        // JavaScript Countdown Timer
-        // Note: ต้องอัปเดตค่า checkoutTimestamp ให้ใช้เวลา end_time/checkout_time ที่ถูกต้องจากฐานข้อมูล
-        var checkoutTimestamp = <?= $checkout_timestamp ?>;
-        var countdownElement = document.getElementById('countdown-display');
+        // 🟢 NEW: JavaScript Countdown Timer (ปรับปรุงให้รองรับ 2 สถานะ)
+        document.addEventListener('DOMContentLoaded', function() {
+            var countdownElement = document.getElementById('countdown-display');
 
-        if (checkoutTimestamp > 0 && countdownElement) {
-            function updateCountdown() {
-                // ไม่ต้องแก้ไขโค้ด JavaScript ในส่วนนี้ เพราะ JavaScript จะใช้ Time Zone ของ Browser ผู้ใช้ ซึ่งถูกต้องแล้ว
-                var now = new Date().getTime();
-                var timeLeft = checkoutTimestamp - now;
+            if (countdownElement) {
+                const targetTimestamp = parseInt(countdownElement.getAttribute('data-timestamp'));
+                const countdownType = countdownElement.getAttribute('data-countdown-type'); // 'checkin_expiry' หรือ 'checkout'
 
-                if (timeLeft < 0) {
-                    clearInterval(countdownTimer);
-                    countdownElement.innerHTML = "หมดเวลาการจองแล้ว";
-                    // Reload page after a delay
-                    setTimeout(() => {
-                        window.location.reload();
-                    }, 5000);
+                if (targetTimestamp > 0) {
+                    function updateCountdown() {
+                        var now = new Date().getTime();
+                        var timeLeft = targetTimestamp - now;
+
+                        if (timeLeft <= 0) {
+                            clearInterval(countdownTimer);
+
+                            if (countdownType === 'checkin_expiry') {
+                                countdownElement.innerHTML = "<i class='fas fa-times-circle'></i> หมดเวลา Check-in (ยกเลิกอัตโนมัติ)";
+                                countdownElement.style.color = '#d32f2f'; // สีแดง
+                            } else {
+                                countdownElement.innerHTML = "<i class='fas fa-times-circle'></i> หมดเวลาการใช้ห้อง";
+                            }
+
+                            // Reload page after a delay
+                            setTimeout(() => {
+                                window.location.reload();
+                            }, 5000);
+                        } else {
+                            var hours = Math.floor((timeLeft % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+                            var minutes = Math.floor((timeLeft % (1000 * 60 * 60)) / (1000 * 60));
+                            var seconds = Math.floor((timeLeft % (1000 * 60)) / 1000);
+
+                            let countdownText = 'เหลือเวลา: ';
+                            if (countdownType === 'checkin_expiry') {
+                                countdownText = 'เหลือเวลา Check-in: ';
+                                // เพิ่มการแจ้งเตือนเมื่อใกล้หมดเวลา Check-in
+                                const totalMinutesLeft = Math.floor(timeLeft / (1000 * 60));
+                                if (totalMinutesLeft <= 5) {
+                                    countdownElement.style.color = '#d32f2f'; // เปลี่ยนเป็นสีแดงเตือน
+                                } else {
+                                    countdownElement.style.color = '#d89e00'; // สีส้มอมเหลืองสำหรับรอ Check-in
+                                }
+                            } else {
+                                // สีแดงปกติสำหรับการนับถอยหลัง Checkout
+                                countdownElement.style.color = '#d32f2f';
+                            }
+
+                            countdownElement.innerHTML = `<i class="fas fa-hourglass-half"></i> ${countdownText} ${hours} ชม. ${minutes} น. ${seconds} วินาที`;
+                        }
+                    }
+                    var countdownTimer = setInterval(updateCountdown, 1000);
+                    updateCountdown();
                 } else {
-                    var hours = Math.floor((timeLeft % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
-                    var minutes = Math.floor((timeLeft % (1000 * 60 * 60)) / (1000 * 60));
-                    var seconds = Math.floor((timeLeft % (1000 * 60)) / 1000);
-                    countdownElement.innerHTML = `เหลือเวลา: ${hours} ชม. ${minutes} น. ${seconds} วินาที`;
+                    countdownElement.innerHTML = "ไม่สามารถนับถอยหลังได้";
                 }
             }
-            var countdownTimer = setInterval(updateCountdown, 1000);
-            updateCountdown();
-        }
+        });
+        // *** สิ้นสุดโค้ด JavaScript Countdown Timer ***
     </script>
 </body>
 

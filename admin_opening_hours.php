@@ -9,6 +9,9 @@ include 'db_connect.php';
 $admin_name = 'Admin';
 if (isset($_SESSION['user_email'])) {
     $email = $_SESSION['user_email'];
+    // 💡 NEW: ควรดึง first_name, last_name เพื่อให้แสดงผลสอดคล้องกับหน้าอื่น
+    // ใช้ Name ตามโค้ดเดิม แต่ถ้าฐานข้อมูลมี Name จะใช้ Name ถ้าไม่มีจะใช้ first_name/last_name
+    // เนื่องจากไม่เห็นตาราง librarystaff แต่โค้ดเดิมใช้ Name จึงใช้ Name ต่อไป
     $sql = "SELECT Name FROM librarystaff WHERE email = ?";
     $stmt = $conn->prepare($sql);
 
@@ -92,6 +95,8 @@ $conn->close();
             padding: 5px 10px;
             border-radius: 4px;
             transition: background-color 0.3s;
+            white-space: nowrap;
+            /* NEW: ป้องกันเมนูตกบรรทัด */
         }
 
         .menu-links a:hover,
@@ -177,26 +182,24 @@ $conn->close();
 
 <body>
     <div class="header">
-        <h1><i class="fas fa-clock"></i> จัดการวันเปิด-ปิด/เวลาทำการ</h1>
-        <div class="user-info">
-            ยินดีต้อนรับ, <?= htmlspecialchars($admin_name) ?>
-        </div>
+        <h1><i class="fas fa-desktop"></i> วันและเวลาเปิด-ปิดห้องสมุด </h1>
         <div class="menu">
+            <span class="user-info"></span>
             <i class="fas fa-bars hamburger-icon" onclick="toggleMenu()"></i>
-            <ul class="menu-links" id="menu-links">
+            <ul class="menu-links" id="menuLinks">
                 <li><a href="admin_dashboard.php"><i class="fas fa-home"></i> หน้าหลัก</a></li>
-                <li><a href="admin_checkin.php"><i class="fas fa-sign-in-alt"></i> เช็คอิน</a></li>
+                <li><a href="admin_checkin_new.php"><i class="fas fa-sign-in-alt"></i> เช็คอิน/เช็คเอาท์</a></li>
                 <li><a href="admin_check_rooms.php"><i class="fas fa-door-open"></i> สถานะห้อง</a></li>
                 <li><a href="admin_room_reports.php"><i class="fas fa-chart-line"></i> รายงาน</a></li>
                 <li><a href="admin_manage_rooms.php"><i class="fas fa-tasks"></i> จัดการห้อง</a></li>
                 <li><a href="admin_opening_hours.php" class="active"><i class="fas fa-clock"></i> เวลาทำการ</a></li>
+                <li><a href="admin_manage_members.php"><i class="fas fa-users-cog"></i> จัดการสมาชิก</a></li>
                 <li class="logout"><a href="logout.php"><i class="fas fa-sign-out-alt"></i> ออกจากระบบ</a></li>
             </ul>
         </div>
     </div>
-
     <div class="container">
-        <h2 style="border-bottom: 2px solid #1e88e5; padding-bottom: 10px; margin-top: 0; color: #1e88e5;"><i class="fas fa-hourglass-half"></i> ข้อมูลวันและเวลาทำการ</h2>
+        <h2 style="border-bottom: 2px solid #1e88e5; padding-bottom: 10px; margin-top: 0; color: #1e88e5;"><i class="fas fa-hourglass-half"></i> จัดการวันเปิด-ปิด/เวลาทำการ</h2>
 
         <div class="info-card">
             <h2>วันและเวลาเปิด-ปิดห้องสมุด</h2>
@@ -207,16 +210,18 @@ $conn->close();
 
     <script>
         function toggleMenu() {
-            document.getElementById("menu-links").classList.toggle("show");
+            // ✅ แก้ไข ID เป็น 'menuLinks'
+            const menuLinks = document.getElementById('menuLinks');
+            if (menuLinks) {
+                menuLinks.classList.toggle('show');
+            }
         }
         window.onclick = function(event) {
             if (!event.target.matches('.hamburger-icon') && !event.target.closest('.menu')) {
-                var dropdowns = document.getElementsByClassName("menu-links");
-                for (var i = 0; i < dropdowns.length; i++) {
-                    var openDropdown = dropdowns[i];
-                    if (openDropdown.classList.contains('show')) {
-                        openDropdown.classList.remove('show');
-                    }
+                // ✅ แก้ไข ID เป็น 'menuLinks'
+                var dropdown = document.getElementById('menuLinks');
+                if (dropdown && dropdown.classList.contains('show')) {
+                    dropdown.classList.remove('show');
                 }
             }
         }

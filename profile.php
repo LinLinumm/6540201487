@@ -7,6 +7,26 @@ if (!isset($_SESSION['user_email'])) {
     exit();
 }
 
+// *** 1. กำหนด Mapping และตัวแปรสถานะ ***
+$status_message = "";
+$user_email = $_SESSION['user_email'];
+
+// Mapping สำหรับ Faculty ID (อ้างอิงจาก register.php)
+$faculty_map = [
+    1 => 'วว.',
+    2 => 'ศว.',
+    3 => 'สส.',
+    4 => 'ทอ.',
+];
+
+// Mapping สำหรับ Membership ID (อ้างอิงจาก register.php)
+$membership_map = [
+    1 => 'บุคคลภายนอก',
+    2 => 'นิสิต',
+    3 => 'อาจารย์',
+];
+
+
 // กำหนดการเชื่อมต่อฐานข้อมูล
 $servername = "localhost";
 $username = "Project";
@@ -21,14 +41,40 @@ if ($conn->connect_error) {
     die("การเชื่อมต่อล้มเหลว: " . $conn->connect_error);
 }
 
-// ดึงข้อมูลผู้ใช้จากฐานข้อมูล
-$user_email = $_SESSION['user_email'];
+// *** 2. จัดการการส่งข้อมูลเพื่อ UPDATE (POST handler) ***
+if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['update_profile'])) {
+    // Sanitize and get inputs
+    $new_name_prefix = $_POST['name_prefix'];
+    $new_first_name = $_POST['first_name'];
+    $new_last_name = $_POST['last_name'];
+    $new_faculty_id = (int)$_POST['faculty_id'];
 
-// *** ลบโค้ดส่วน POST handler ออกทั้งหมด เนื่องจากห้ามแก้ไขข้อมูล ***
-// (โค้ดที่เคยมี if ($_SERVER["REQUEST_METHOD"] == "POST" && isset($_POST['update_profile'])) { ... } ถูกลบออกไปแล้ว)
+    // Validation (basic: check if faculty_id is valid)
+    if (!array_key_exists($new_faculty_id, $faculty_map)) {
+        $status_message = "<div class='message-error'><i class='fas fa-times-circle'></i> เกิดข้อผิดพลาด: รหัสคณะ/หน่วยงานไม่ถูกต้อง</div>";
+    } else {
+        // SQL UPDATE query
+        $sql_update = "UPDATE member SET name_prefix = ?, first_name = ?, last_name = ?, faculty_id = ? WHERE Email = ?";
+        $stmt_update = $conn->prepare($sql_update);
+
+        // sssis: name_prefix(s), first_name(s), last_name(s), faculty_id(i), Email(s)
+        if ($stmt_update) {
+            $stmt_update->bind_param("sssis", $new_name_prefix, $new_first_name, $new_last_name, $new_faculty_id, $user_email);
+
+            if ($stmt_update->execute()) {
+                $status_message = "<div class='message-success'><i class='fas fa-check-circle'></i> บันทึกข้อมูลส่วนตัวเรียบร้อยแล้ว</div>";
+            } else {
+                $status_message = "<div class='message-error'><i class='fas fa-times-circle'></i> เกิดข้อผิดพลาดในการบันทึกข้อมูล: " . $stmt_update->error . "</div>";
+            }
+            $stmt_update->close();
+        } else {
+            $status_message = "<div class='message-error'><i class='fas fa-times-circle'></i> เกิดข้อผิดพลาดในการเตรียมคำสั่ง SQL: " . $conn->error . "</div>";
+        }
+    }
+}
 
 
-// ดึงข้อมูลปัจจุบันของผู้ใช้
+// *** 3. ดึงข้อมูลปัจจุบันของผู้ใช้ (เพื่อให้แสดงข้อมูลล่าสุดเสมอหลัง UPDATE) ***
 $sql_user = "SELECT * FROM member WHERE Email = ?";
 $stmt_user = $conn->prepare($sql_user);
 $stmt_user->bind_param("s", $user_email);
@@ -45,10 +91,15 @@ if ($result_user->num_rows > 0) {
     header("Location: logout.php");
     exit();
 }
+
 $stmt_user->close();
 $conn->close();
 
+// เตรียมข้อมูลสำหรับแสดงผล
 $user_name = trim($profile_data['name_prefix'] . ' ' . $profile_data['first_name'] . ' ' . $profile_data['last_name']);
+$faculty_name = $faculty_map[$profile_data['faculty_id']] ?? 'ไม่ระบุ';
+$membership_name = $membership_map[$profile_data['membership_id']] ?? 'ไม่ระบุ';
+
 ?>
 <!DOCTYPE html>
 <html lang="th">
@@ -187,35 +238,87 @@ $user_name = trim($profile_data['name_prefix'] . ' ' . $profile_data['first_name
             border-radius: 5px;
             box-sizing: border-box;
             font-size: 1em;
+            background-color: white;
+            /* เปลี่ยนเป็นสีขาวเพื่อแก้ไขได้ */
+            color: #333;
+        }
 
-            /* ⭐ สไตล์สำหรับข้อมูลที่ไม่สามารถแก้ไขได้ */
+        /* ⭐ สไตล์สำหรับช่องที่ไม่สามารถแก้ไขได้ */
+        .profile-form input[readonly] {
             background-color: #eef7ee;
             /* พื้นหลังสีเขียวอ่อนมาก */
             color: #555;
-            /* ข้อความสีเทาเข้ม */
             font-weight: bold;
-            /* ตัวหนาเล็กน้อย */
             cursor: default;
-            /* เปลี่ยนเคอร์เซอร์เป็น default */
         }
 
-        /* ลบ focus style สำหรับการแก้ไขออก */
         .profile-form input[type="text"]:focus,
         .profile-form input[type="email"]:focus,
         .profile-form select:focus {
-            border-color: #ddd;
-            box-shadow: none;
+            border-color: var(--ku-green-dark);
+            box-shadow: 0 0 0 1px var(--ku-green-dark);
+            outline: none;
         }
 
-        /* ⭐ สไตล์สำหรับปุ่ม "กลับหน้าหลัก" (เปลี่ยนให้เป็นปุ่มหลัก) */
+        /* ⭐ สไตล์สำหรับปุ่มบันทึกและปุ่มเปลี่ยนรหัสผ่าน */
+        /* ลบ display: flex และ gap ออก เนื่องจากเหลือปุ่มเดียว */
+        .action-buttons {
+            margin-top: 30px;
+        }
+
+        .btn-save {
+            width: 100%;
+            /* ⭐ ให้ปุ่มเต็มความกว้าง */
+            padding: 12px 20px;
+            text-align: center;
+            color: white;
+            text-decoration: none;
+            border-radius: 5px;
+            transition: background-color 0.3s;
+            box-sizing: border-box;
+            font-weight: bold;
+            font-size: 1.1em;
+            cursor: pointer;
+            border: none;
+            background-color: var(--ku-green-dark);
+        }
+
+        .btn-save:hover {
+            background-color: var(--ku-green-light);
+        }
+
+        /* ลบ .btn-change-password ออก */
+
+        /* สไตล์สำหรับข้อความแจ้งเตือน */
+        .message-success {
+            padding: 10px;
+            background-color: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+            border-radius: 5px;
+            margin-bottom: 15px;
+            text-align: center;
+        }
+
+        .message-error {
+            padding: 10px;
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+            border-radius: 5px;
+            margin-bottom: 15px;
+            text-align: center;
+        }
+
+        /* ⭐ สไตล์สำหรับปุ่ม "กลับหน้าหลัก" */
         .back-link-btn {
             display: block;
             width: 100%;
             text-align: center;
             margin-top: 30px;
             padding: 12px 20px;
-            background-color: var(--ku-green-dark);
-            /* ใช้สีเขียวเข้ม */
+            background-color: #007bff;
+            /* ใช้สีน้ำเงินเพื่อแยกจากปุ่มหลัก */
             color: white;
             text-decoration: none;
             border-radius: 5px;
@@ -226,8 +329,7 @@ $user_name = trim($profile_data['name_prefix'] . ' ' . $profile_data['first_name
         }
 
         .back-link-btn:hover {
-            background-color: var(--ku-green-light);
-            /* Hover สีเขียวอ่อน */
+            background-color: #0056b3;
         }
     </style>
 </head>
@@ -241,7 +343,7 @@ $user_name = trim($profile_data['name_prefix'] . ' ' . $profile_data['first_name
                 <a href="#" class="dropbtn" onclick="toggleDropdown()">เมนู <i class="fas fa-caret-down"></i></a>
                 <div id="dropdownContent" class="dropdown-content">
                     <a href="member.php">หน้าหลัก</a>
-                    <a href="search_rooms.php">ค้นหาห้อง</a>
+                    <a href="search_rooms_new.php">ค้นหาห้อง</a>
                     <a href="closure_status.php">วันเปิด-ปิด</a>
                     <a href="profile.php">ข้อมูลส่วนตัว</a>
                     <a href="logout.php">ออกจากระบบ</a>
@@ -251,10 +353,13 @@ $user_name = trim($profile_data['name_prefix'] . ' ' . $profile_data['first_name
     </div>
 
     <div class="container">
-        <h2><i class="fas fa-user-circle" style="color:var(--ku-gold); margin-right: 10px;"></i> ข้อมูลส่วนตัว </h2>
+        <h2><i class="fas fa-user-circle" style="color:var(--ku-gold); margin-right: 10px;"></i> แก้ไขข้อมูลส่วนตัว </h2>
+
+        <?= $status_message; // แสดงข้อความสถานะ 
+        ?>
 
         <?php if ($profile_data): ?>
-            <form class="profile-form" action="#" method="GET">
+            <form class="profile-form" action="profile.php" method="POST">
                 <div class="form-group">
                     <label for="email"><i class="fas fa-envelope"></i> อีเมล:</label>
                     <input type="email" id="email" value="<?= htmlspecialchars($profile_data['Email']) ?>" readonly>
@@ -262,18 +367,29 @@ $user_name = trim($profile_data['name_prefix'] . ' ' . $profile_data['first_name
 
                 <div class="form-group">
                     <label for="name_prefix"><i class="fas fa-id-badge"></i> คำนำหน้า:</label>
-                    <input type="text" id="name_prefix" name="name_prefix" value="<?= htmlspecialchars($profile_data['name_prefix']) ?>" readonly>
+                    <select id="name_prefix" name="name_prefix" required>
+                        <?php $current_prefix = $profile_data['name_prefix']; ?>
+                        <option value="นาย" <?= $current_prefix == 'นาย' ? 'selected' : '' ?>>นาย</option>
+                        <option value="นาง" <?= $current_prefix == 'นาง' ? 'selected' : '' ?>>นาง</option>
+                        <option value="นางสาว" <?= $current_prefix == 'นางสาว' ? 'selected' : '' ?>>นางสาว</option>
+                    </select>
                 </div>
 
                 <div class="form-group">
                     <label for="first_name"><i class="fas fa-user"></i> ชื่อจริง:</label>
-                    <input type="text" id="first_name" name="first_name" value="<?= htmlspecialchars($profile_data['first_name']) ?>" readonly>
+                    <input type="text" id="first_name" name="first_name" value="<?= htmlspecialchars($profile_data['first_name']) ?>" required>
                 </div>
 
                 <div class="form-group">
                     <label for="last_name"><i class="fas fa-user"></i> นามสกุล:</label>
-                    <input type="text" id="last_name" name="last_name" value="<?= htmlspecialchars($profile_data['last_name']) ?>" readonly>
+                    <input type="text" id="last_name" name="last_name" value="<?= htmlspecialchars($profile_data['last_name']) ?>" required>
                 </div>
+
+                <div class="form-group">
+                    <label for="membership_type"><i class="fas fa-user-tag"></i> ประเภทสมาชิก:</label>
+                    <input type="text" id="membership_type" value="<?= htmlspecialchars($membership_name) ?>" readonly>
+                </div>
+
 
                 <div class="form-group">
                     <label for="student_id"><i class="fas fa-fingerprint"></i> รหัสนิสิต (Student ID):</label>
@@ -282,6 +398,24 @@ $user_name = trim($profile_data['name_prefix'] . ' ' . $profile_data['first_name
                         readonly>
                 </div>
 
+                <div class="form-group">
+                    <label for="faculty_id"><i class="fas fa-graduation-cap"></i> คณะ/หน่วยงาน:</label>
+                    <select id="faculty_id" name="faculty_id" required>
+                        <?php $current_faculty_id = $profile_data['faculty_id']; ?>
+                        <option value="" disabled>เลือกคณะ/หน่วยงาน</option>
+                        <?php foreach ($faculty_map as $id => $name): ?>
+                            <option value="<?= $id ?>" <?= $current_faculty_id == $id ? 'selected' : '' ?>>
+                                <?= htmlspecialchars($name) ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+
+                <div class="action-buttons">
+                    <button type="submit" name="update_profile" class="btn-save">
+                        <i class="fas fa-save"></i> บันทึกข้อมูล
+                    </button>
+                </div>
             </form>
 
             <a href="member.php" class="back-link-btn">

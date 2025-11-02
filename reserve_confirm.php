@@ -32,7 +32,7 @@ if (isset($_GET['room_id'])) {
     if ($result_room->num_rows > 0) {
         $room_info = $result_room->fetch_assoc();
     } else {
-        header("Location: search_rooms.php"); // ถ้าไม่พบห้อง ให้กลับไปหน้าค้นหา
+        header("Location: search_rooms_new.php"); // ถ้าไม่พบห้อง ให้กลับไปหน้าค้นหา
         exit();
     }
 } elseif (isset($_POST['confirm_booking'])) {
@@ -53,13 +53,13 @@ if (isset($_GET['room_id'])) {
     $stmt_insert->bind_param("sisss", $email, $room_id, $booking_date, $start_time, $end_time,);
 
     if ($stmt_insert->execute()) {
-        header("Location: search_rooms.php?booked=true"); // กลับไปหน้าค้นหา
+        header("Location: search_rooms_new.php?booked=true"); // กลับไปหน้าค้นหา
         exit();
     } else {
         echo "เกิดข้อผิดพลาดในการจอง: " . $conn->error;
     }
 } else {
-    header("Location: search_rooms.php"); // ถ้าไม่มีข้อมูลใดๆ ส่งมา ให้กลับไปหน้าค้นหา
+    header("Location: search_rooms_new.php"); // ถ้าไม่มีข้อมูลใดๆ ส่งมา ให้กลับไปหน้าค้นหา
     exit();
 }
 

@@ -284,7 +284,7 @@ $conn->close();
             <i class="fas fa-bars hamburger-icon" onclick="toggleMenu()"></i>
             <ul class="menu-links" id="menu-links">
                 <li><a href="admin_dashboard.php"><i class="fas fa-home"></i> หน้าหลัก</a></li>
-                <li><a href="admin_checkin.php"><i class="fas fa-sign-in-alt"></i> เช็คอิน</a></li>
+                <li><a href="admin_checkin_new.php"><i class="fas fa-sign-in-alt"></i> เช็คอิน</a></li>
                 <li><a href="admin_check_rooms.php"><i class="fas fa-door-open"></i> สถานะห้อง</a></li>
                 <li><a href="admin_room_reports.php"><i class="fas fa-chart-line"></i> รายงาน</a></li>
                 <li><a href="admin_manage_rooms.php" class="active"><i class="fas fa-tasks"></i> จัดการห้อง</a></li>

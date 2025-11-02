@@ -8,6 +8,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
     $email = $_POST['email'];
     $password_input = $_POST['password'];
 
+
     // คำสั่ง SQL เพื่อตรวจสอบข้อมูลในตาราง 'librarystaff'
     $sql = "SELECT * FROM librarystaff WHERE email = ? AND password = ?";
     $stmt = $conn->prepare($sql);

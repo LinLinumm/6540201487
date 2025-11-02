@@ -58,8 +58,8 @@ if ($result_rooms->num_rows > 0) {
     }
 }
 
-// 2. ดึงข้อมูลการจองที่กำลังใช้งานอยู่ (Active)
-// ✅ MODIFIED: เพิ่ม Subquery เพื่อตรวจสอบว่ามีการบันทึกข้อมูลใน roombookings หรือไม่
+// 2. ดึงข้อมูลการจองที่กำลังใช้งานอยู่ (Active) และจัดกลุ่มตามห้องและเรียงตามเวลาเริ่มจอง
+// ✅ MODIFIED: เปลี่ยนการเรียงลำดับเพื่อให้การจองที่เร็วที่สุดขึ้นก่อน
 $sql_reserved = "SELECT 
                     r.reservation_id, r.room_id, r.checkout_time, r.Email, r.checkin_date, r.checkin_time,
                     m.name_prefix, m.first_name, m.last_name, m.student_id,
@@ -67,7 +67,7 @@ $sql_reserved = "SELECT
                  FROM reservations r
                  JOIN member m ON r.Email = m.Email
                  WHERE r.cancel_status = 'Active' 
-                 ORDER BY r.checkout_time ASC";
+                 ORDER BY r.room_id, r.checkin_date ASC, r.checkin_time ASC"; // ⭐ NEW ORDER BY
 
 $result_reserved = $conn->query($sql_reserved);
 
@@ -75,24 +75,36 @@ if ($result_reserved && $result_reserved->num_rows > 0) {
     while ($row_reserved = $result_reserved->fetch_assoc()) {
         $room_id = $row_reserved['room_id'];
 
-        // ใช้การจองที่สิ้นสุดไกลที่สุดเพื่อกำหนดสถานะ "ไม่ว่าง"
-        if (!isset($reserved_rooms[$room_id]) || (new DateTime($row_reserved['checkout_time']) > new DateTime($reserved_rooms[$room_id]['checkout_time']))) {
-            $reserved_rooms[$room_id] = $row_reserved;
+        // ⭐ NEW: Store ALL active reservations for the room
+        $row_reserved['is_checked_in_db'] = ($row_reserved['checked_in_count'] > 0);
+        $row_reserved['student_name'] = trim($row_reserved['name_prefix'] . ' ' . $row_reserved['first_name'] . ' ' . $row_reserved['last_name']);
 
-            // ✅ MODIFIED LOGIC: สถานะเช็คอินจะนับว่าสำเร็จก็ต่อเมื่อมีข้อมูลใน roombookings > 0
-            $reserved_rooms[$room_id]['is_checked_in_db'] = ($row_reserved['checked_in_count'] > 0);
+        // Convert times for easier comparison/display later
+        // ❗ NOTE: เพิ่ม ':00' เพื่อให้ DateTime::createFromFormat ทำงานได้ถูกต้อง
+        $checkin_datetime = DateTime::createFromFormat('Y-m-d H:i:s', $row_reserved['checkin_date'] . ' ' . $row_reserved['checkin_time'] . ':00');
+        $checkout_datetime = DateTime::createFromFormat('Y-m-d H:i:s', $row_reserved['checkin_date'] . ' ' . $row_reserved['checkout_time'] . ':00');
 
-            $reserved_rooms[$room_id]['student_name'] = trim($row_reserved['name_prefix'] . ' ' . $row_reserved['first_name'] . ' ' . $row_reserved['last_name']);
+        // หากเวลาไม่ถูกต้องให้ลองฟอร์แมตอื่น (เผื่อ DB มีวินาทีอยู่แล้ว)
+        if (!$checkout_datetime) {
+            $checkout_datetime = DateTime::createFromFormat('Y-m-d H:i:s', $row_reserved['checkin_date'] . ' ' . $row_reserved['checkout_time']);
         }
+
+        $row_reserved['checkin_datetime_obj'] = $checkin_datetime;
+        $row_reserved['checkout_datetime_obj'] = $checkout_datetime;
+
+        // Initialize room entry if not exists
+        if (!isset($reserved_rooms[$room_id])) {
+            $reserved_rooms[$room_id] = [];
+        }
+
+        // Add the reservation
+        $reserved_rooms[$room_id][] = $row_reserved;
     }
 }
 
 // ----------------------------------------------------
 // ⭐ END LOGIC
 // ----------------------------------------------------
-
-// ❗ OLD: $conn->close(); ถูกลบออกจากตรงนี้แล้ว เพื่อให้สามารถเรียกใช้ DB ในลูปแสดงผลได้
-
 ?>
 <!DOCTYPE html>
 <html lang="th">
@@ -176,7 +188,6 @@ if ($result_reserved && $result_reserved->num_rows > 0) {
         }
 
         /* ⭐ END: Header Style ⭐ */
-
         /* ⭐ START: Main Content and Room Card Style Improvement ⭐ */
         .container {
             max-width: 1300px;
@@ -184,204 +195,186 @@ if ($result_reserved && $result_reserved->num_rows > 0) {
             margin: 30px auto;
             padding: 30px;
             /* เพิ่ม Padding */
-            background-color: white;
-            border-radius: 12px;
-            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.1);
-            /* เงาที่ชัดเจนขึ้น */
         }
 
-        h2 {
-            color: #1e88e5;
-            text-align: center;
-            margin-bottom: 30px;
-            /* เพิ่มระยะห่างด้านล่าง */
-            font-size: 28px;
-            /* ปรับขนาดหัวข้อ */
-            border-bottom: 2px solid #e0e0e0;
-            padding-bottom: 10px;
-        }
-
-        /* Room Display Grid */
         .room-grid {
             display: grid;
-            /* ปรับให้รองรับ 3-4 คอลัมน์ได้ดีขึ้น */
-            grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-            gap: 25px;
-            /* เพิ่มระยะห่างระหว่างบัตร */
-            padding: 10px 0;
+            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+            gap: 20px;
         }
 
         .room-card {
             background-color: #fff;
-            border: 1px solid #e0e0e0;
-            border-radius: 15px;
-            /* โค้งมนมากขึ้น */
-            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.05);
-            /* เงาที่ดูนุ่มนวล */
-            transition: transform 0.3s, box-shadow 0.3s;
-            position: relative;
-            display: flex;
-            flex-direction: column;
-            overflow: hidden;
-            /* ป้องกันขอบคม */
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+            transition: transform 0.3s;
+        }
+
+        .room-card.reserved {
+            border-left: 5px solid #ffc107;
+            /* สีเหลือง-ส้ม สำหรับจองแล้ว/รอเช็คอิน */
+        }
+
+        .room-card.in-use {
+            border-left: 5px solid #28a745;
+            /* สีเขียว สำหรับกำลังใช้งาน */
+        }
+
+        .room-card.available {
+            border-left: 5px solid #1e88e5;
+            /* สีน้ำเงิน สำหรับว่าง */
         }
 
         .room-card:hover {
             transform: translateY(-5px);
-            /* ยกขึ้นเล็กน้อยเมื่อ Hover */
-            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.1);
-        }
-
-        .room-info {
-            padding: 20px;
-            /* เพิ่ม Padding */
-            flex-grow: 1;
+            box-shadow: 0 6px 12px rgba(0, 0, 0, 0.15);
         }
 
         .room-name {
-            font-size: 1.6em;
-            /* ขนาดใหญ่ขึ้น */
-            color: #1e88e5;
-            margin-top: 0;
+            font-size: 1.5em;
+            margin-bottom: 10px;
+            padding-bottom: 5px;
+            border-bottom: 1px solid #eee;
+            color: #333;
+            font-weight: bold;
+        }
+
+        .status-tag {
+            display: inline-block;
+            padding: 5px 10px;
+            border-radius: 4px;
+            color: white;
+            font-weight: bold;
             margin-bottom: 15px;
-            border-bottom: 3px solid #f0f0f0;
-            padding-bottom: 8px;
+            font-size: 0.9em;
+        }
+
+        .status-tag.available {
+            background-color: #1e88e5;
+        }
+
+        .status-tag.reserved,
+        .status-tag.pending-checkout {
+            background-color: #ffc107;
+            color: #333;
+        }
+
+        .status-tag.in-use {
+            background-color: #28a745;
+        }
+
+        .reservation-info {
+            border-top: 1px solid #f0f0f0;
+            padding-top: 10px;
+            margin-top: 10px;
+        }
+
+        .reservation-info p {
+            margin: 5px 0;
+            font-size: 0.95em;
+        }
+
+        .reservation-info strong {
+            color: #555;
             font-weight: 600;
         }
 
-        /* NEW STATUS STYLES */
-        .room-status {
-            font-weight: bold;
-            margin-bottom: 10px;
-            padding: 8px 0;
-            display: flex;
-            align-items: center;
-            font-size: 1.1em;
-            /* ขนาดใหญ่ขึ้น */
-        }
-
-        .room-status i {
-            margin-right: 10px;
-            font-size: 0.9em;
-        }
-
-        .status-available {
-            color: #28a745;
-            /* Green */
-        }
-
-        .status-reserved {
-            color: #dc3545;
-            /* Red (In Use) */
-        }
-
-        .status-reserved-pending {
-            color: #ff9800;
-            /* Orange (Pending Check-in) */
-        }
-
-        .status-expired {
-            color: #6c757d;
-            /* Gray (Expired / Waiting cleanup) */
-        }
-
-        /* Countdown Display */
-        .countdown-display {
-            font-size: 1.2em;
-            /* ขนาดใหญ่ขึ้น */
-            font-weight: bold;
-            color: #d32f2f;
-            margin-top: 15px;
-            padding: 10px 5px;
-            background-color: #ffe0b2;
-            border-radius: 6px;
-            text-align: center;
-            border: 1px solid #ff9800;
-        }
-
-        .reservation-detail {
-            font-size: 1.0em;
-            /* ขนาดที่อ่านง่าย */
-            color: #555;
+        .reservation-list {
+            max-height: 200px;
+            /* จำกัดความสูงของรายการจอง */
+            overflow-y: auto;
+            /* ให้สามารถเลื่อนได้ */
             margin-top: 10px;
-            line-height: 1.6;
-            padding-left: 5px;
-            border-left: 3px solid #f0f0f0;
+            padding-right: 10px;
+            /* เพื่อให้มีที่ว่างสำหรับ scrollbar */
         }
 
-        /* NEW: สไตล์เฉพาะสำหรับรหัสนิสิต */
-        .student-id-list {
+        .reservation-item {
+            border-left: 3px solid #ccc;
+            padding-left: 10px;
+            margin-bottom: 10px;
             font-size: 0.9em;
-            color: #343a40;
-            display: block;
-            margin-top: 5px;
-            word-break: break-all;
         }
 
-        /* Capacity Display */
-        .capacity-info {
-            font-size: 1.0em;
-            color: #343a40;
-            margin-top: 15px;
-            padding: 5px 0;
-            border-top: 1px dashed #e0e0e0;
+        .reservation-item.current-use {
+            border-left-color: #28a745;
+            font-weight: bold;
         }
 
-        .action-button {
+        .reservation-item.pending-checkin {
+            border-left-color: #ffc107;
+            font-weight: bold;
+        }
+
+
+        .btn-action {
             display: block;
             width: 100%;
-            padding: 15px;
-            /* เพิ่ม Padding */
             text-align: center;
+            padding: 10px;
+            margin-top: 15px;
+            border-radius: 4px;
             text-decoration: none;
-            border: none;
-            /* ทำให้ปุ่มติดขอบล่างโค้งมนของ Card */
-            border-radius: 0 0 15px 15px;
-            cursor: pointer;
             font-weight: bold;
-            font-size: 1.1em;
             transition: background-color 0.3s;
         }
 
-        .action-button.check-out {
+        .btn-reserve {
+            background-color: #1e88e5;
+            color: white;
+        }
+
+        .btn-reserve:hover {
+            background-color: #0056b3;
+        }
+
+        .btn-checkin {
+            background-color: #ffc107;
+            color: #333;
+        }
+
+        .btn-checkin:hover {
+            background-color: #ff9800;
+        }
+
+        .btn-checkout {
             background-color: #dc3545;
             color: white;
         }
 
-        .action-button.check-out:hover {
+        .btn-checkout:hover {
             background-color: #c82333;
         }
 
-        .action-button.no-action {
-            background-color: #28a745;
-            color: white;
-            cursor: default;
+        /* Countdown Style */
+        .countdown {
+            font-size: 0.9em;
+            color: #c62828;
+            /* สีแดงเข้ม */
+            font-weight: bold;
+            margin-top: 5px;
         }
 
-        .action-button.no-action.pending {
-            background-color: #ff9800;
-            color: white;
-            cursor: default;
+        /* Page header */
+        .page-header {
+            text-align: center;
+            margin-bottom: 25px;
+            border-bottom: 3px solid #1e88e5;
+            padding-bottom: 15px;
         }
 
-        .action-button.no-action.pending:hover {
-            background-color: #ff9800;
+        .page-header h1 {
+            color: #1e88e5;
+            font-size: 28px;
         }
 
-        .action-button.no-action:hover {
-            background-color: #28a745;
-        }
-
-        .action-button.expired {
-            background-color: #6c757d;
-            color: white;
-            cursor: default;
-        }
-
-        /* ⭐ END: Main Content and Room Card Style Improvement ⭐ */
-
-        /* Responsive */
+        /* Responsive CSS */
         @media (max-width: 768px) {
+            .room-grid {
+                grid-template-columns: 1fr;
+            }
+
             .header {
                 flex-wrap: wrap;
             }
@@ -417,182 +410,134 @@ if ($result_reserved && $result_reserved->num_rows > 0) {
             .hamburger-icon {
                 display: block;
             }
-
-            .container {
-                padding: 15px;
-            }
-
-            .room-grid {
-                grid-template-columns: 1fr;
-            }
         }
     </style>
 </head>
 
 <body>
     <div class="header">
-        <h1><i class="fas fa-door-open"></i> Admin: ตรวจสอบสถานะห้องศึกษา</h1>
-        <div class="user-info">
-            ยินดีต้อนรับ, <?= htmlspecialchars($admin_name) ?>
-        </div>
+        <h1><i class="fas fa-door-open"></i> Admin: สถานะห้องศึกษา</h1>
+
         <div class="menu">
             <i class="fas fa-bars hamburger-icon" onclick="toggleMenu()"></i>
-            <ul class="menu-links" id="menu-links">
+            <ul class="menu-links">
                 <li><a href="admin_dashboard.php"><i class="fas fa-home"></i> หน้าหลัก</a></li>
-                <li><a href="admin_checkin.php"><i class="fas fa-sign-in-alt"></i> เช็คอิน</a></li>
+                <li><a href="admin_checkin_new.php"><i class="fas fa-sign-in-alt"></i> เช็คอิน</a></li>
                 <li><a href="admin_check_rooms.php" class="active"><i class="fas fa-door-open"></i> สถานะห้อง</a></li>
                 <li><a href="admin_room_reports.php"><i class="fas fa-chart-line"></i> รายงาน</a></li>
                 <li><a href="admin_manage_rooms.php"><i class="fas fa-tasks"></i> จัดการห้อง</a></li>
                 <li><a href="admin_opening_hours.php"><i class="fas fa-clock"></i> เวลาทำการ</a></li>
+                <li><a href="admin_manage_members.php" class="active"><i class="fas fa-users-cog"></i> จัดการสมาชิก</a></li>
                 <li class="logout"><a href="logout.php"><i class="fas fa-sign-out-alt"></i> ออกจากระบบ</a></li>
             </ul>
         </div>
     </div>
-
     <div class="container">
-        <h2><i class="fas fa-list-alt" style="margin-right: 10px;"></i> รายละเอียดสถานะห้องทั้งหมด</h2>
+        <div class="page-header">
+            <h1><i class="fas fa-building"></i> ตรวจสอบสถานะห้องศึกษาปัจจุบัน</h1>
+            <p>ยินดีต้อนรับ **<?php echo htmlspecialchars($admin_name); ?>**</p>
+        </div>
 
         <div class="room-grid">
-            <?php
-            if (!empty($rooms)) {
-                foreach ($rooms as $room) {
-                    $room_id = $room['room_id'];
-                    $room_name = $room['room_name'];
-                    $capacity = $room['capacity'];
+            <?php foreach ($rooms as $room) : ?>
+                <?php
+                $room_id = $room['room_id'];
+                $has_active_reservation = isset($reserved_rooms[$room_id]);
+                $reservation_list = $has_active_reservation ? $reserved_rooms[$room_id] : [];
 
-                    $reservation = isset($reserved_rooms[$room_id]) ? $reserved_rooms[$room_id] : null;
+                $status_class = 'available';
+                $status_text = 'ว่าง';
+                $action_button_html = '<a href="reserve.php?room_id=' . htmlspecialchars($room_id) . '" class="btn-action btn-reserve"><i class="fas fa-calendar-plus"></i> จองห้อง</a>';
 
-                    // ⭐ กำหนดตัวแปรสำหรับ HTML นับถอยหลัง
-                    $countdown_html = "";
+                if ($has_active_reservation) {
+                    $has_checked_in = false;
+                    $has_pending_checkin = false;
 
-                    // ⭐ กำหนดสถานะและ Action
-                    $status_text = "ว่าง";
-                    $status_class = "status-available";
-                    $action_button_html = "<span class='action-button no-action'><i class='fas fa-check'></i> ว่าง/จองได้</span>";
-                    $reservation_info_html = "ไม่มีการจองที่ใช้งานอยู่";
-
-                    if ($reservation) {
-                        // การจองในระบบใช้ checkin_time และ checkout_time ที่เป็นแค่ 'เวลา'
-                        $checkin_time_str = $reservation['checkin_time'];
-                        $checkout_time_str = $reservation['checkout_time'];
-                        $reservation_date = $reservation['checkin_date']; // วันที่จอง
-
-                        // ✅ เงื่อนไขใหม่: ตรวจสอบจาก roombookings count
-                        $is_checked_in = $reservation['is_checked_in_db'];
-
-                        // สร้าง DateTime ของเวลาปัจจุบัน
-                        $current_time_dt = new DateTime();
-
-                        // สร้าง DateTime ของเวลาสิ้นสุดการจอง
-                        // ใช้ checkin_date (ถ้ามี) หรือ วันที่ปัจจุบัน (ถ้าไม่มี) เพื่อสร้าง Checkout Datetime
-                        $date_for_checkout = $reservation_date != '0000-00-00' ? $reservation_date : $current_time_dt->format('Y-m-d');
-
-                        // ❗ NOTE: ต้องเพิ่ม ':00' ถ้า checkout_time ใน DB ไม่มีวินาที
-                        $checkout_datetime = DateTime::createFromFormat('Y-m-d H:i:s', $date_for_checkout . ' ' . $checkout_time_str . ':00');
-                        if (!$checkout_datetime) {
-                            // ลองฟอร์แมตอื่นเผื่อ DB มีวินาที
-                            $checkout_datetime = DateTime::createFromFormat('Y-m-d H:i:s', $date_for_checkout . ' ' . $checkout_time_str);
-                        }
-
-
-                        // ตรวจสอบว่าเวลา checkout ผ่านเวลาปัจจุบันไปแล้วหรือไม่
-                        $is_expired = ($checkout_datetime && $checkout_datetime < $current_time_dt);
-
-                        // ➡️ START: เงื่อนไขการแสดงผลตามสถานะเช็คอิน
-                        if ($is_checked_in) {
-
-                            // 🟢 NEW: ดึงรายชื่อนิสิตที่เช็คอิน
-                            $student_list = [];
-                            $sql_checked_in_students = "SELECT student_id FROM roombookings WHERE reservation_id = ?";
-                            $stmt_students = $conn->prepare($sql_checked_in_students);
-                            if ($stmt_students) {
-                                $stmt_students->bind_param("i", $reservation['reservation_id']);
-                                $stmt_students->execute();
-                                $result_students = $stmt_students->get_result();
-                                while ($row_student = $result_students->fetch_assoc()) {
-                                    $student_list[] = $row_student['student_id'];
-                                }
-                                $stmt_students->close();
-                            }
-                            $checked_in_students_str = implode(', ', array_map('htmlspecialchars', $student_list));
-
-                            if ($is_expired) {
-                                $status_text = "เลยเวลาคืนห้อง";
-                                $status_class = "status-expired";
-                                // แสดงปุ่มบังคับเช็คเอาท์
-                                $action_button_html = "<a href='admin_checkin.php?checkout_id={$reservation['reservation_id']}' class='action-button check-out' onclick=\"return confirm('ยืนยันการบังคับเช็คเอาท์การจอง ID: {$reservation['reservation_id']}?');\"><i class='fas fa-sign-out-alt'></i> บังคับเช็คเอาท์</a>";
-
-                                // 🟢 NEW: แสดงรายละเอียดแบบครบถ้วนแม้หมดเวลาแล้ว
-                                $reservation_info_html = "ผู้จองหลัก: <strong>" . htmlspecialchars($reservation['student_name']) . "</strong>" . "<br>"
-                                    . "<strong>เวลาใช้งาน:</strong> " . htmlspecialchars($reservation['checkin_date']) . " " . htmlspecialchars($reservation['checkin_time']) . " น." . "<br>"
-                                    . "<strong>เวลาสิ้นสุด (จอง):</strong> " . htmlspecialchars($checkout_time_str) . " น." . "<br>"
-                                    . "<strong>รหัสนิสิตที่เช็คอิน:</strong> <span class='student-id-list'>" . $checked_in_students_str . "</span>"
-                                    . "<br><strong style='color: red;'>*** เลยเวลาใช้งานแล้ว ***</strong>";
-                            } else {
-                                $status_text = "ไม่ว่าง (กำลังใช้งาน)";
-                                $status_class = "status-reserved";
-                                // แสดงปุ่มเช็คเอาท์
-                                $action_button_html = "<a href='admin_checkin.php?checkout_id={$reservation['reservation_id']}' class='action-button check-out' onclick=\"return confirm('ยืนยันการเช็คเอาท์การจอง ID: {$reservation['reservation_id']}?');\"><i class='fas fa-sign-out-alt'></i> เช็คเอาท์</a>";
-
-                                // 🟢 NEW: แสดงรายละเอียดแบบครบถ้วน
-                                $reservation_info_html = "ผู้จองหลัก: <strong>" . htmlspecialchars($reservation['student_name']) . "</strong>" . "<br>"
-                                    . "<strong>เวลาใช้งาน:</strong> " . htmlspecialchars($reservation['checkin_date']) . " " . htmlspecialchars($reservation['checkin_time']) . " น." . "<br>"
-                                    . "<strong>เวลาสิ้นสุด (จอง):</strong> " . htmlspecialchars($checkout_time_str) . " น." . "<br>"
-                                    . "<strong>รหัสนิสิตที่เช็คอิน:</strong> <span class='student-id-list'>" . $checked_in_students_str . "</span>";
-
-                                // สร้าง Countdown HTML
-                                $checkout_timestamp_ms = $checkout_datetime->getTimestamp() * 1000;
-                                $countdown_html = '
-                                    <p class="countdown-display room-countdown-timer"
-                                       id="countdown_' . $room_id . '"
-                                       data-timestamp="' . $checkout_timestamp_ms . '">
-                                        เหลือเวลา: กำลังโหลด...
-                                    </p>
-                                ';
-                            }
+                    foreach ($reservation_list as $reservation) {
+                        if ($reservation['is_checked_in_db']) {
+                            $has_checked_in = true;
                         } else {
-                            // สถานะรอเช็คอิน
-                            $status_text = "ไม่ว่าง (รอเช็คอิน)";
-                            $status_class = "status-reserved-pending";
-                            $action_button_html = "<span class='action-button no-action pending'><i class='fas fa-clock'></i> รอเช็คอิน</span>";
-                            $countdown_html = '<p class="countdown-display" style="color: #333; background-color: #ffedcc; font-size: 0.9em; border: 1px solid #ff9800;">รอเจ้าหน้าที่เช็คอินที่หน้าเช็คอิน (Admin)</p>';
-
-                            // 🟢 NEW: ปรับข้อความรอเช็คอินให้ชัดเจนขึ้น
-                            $reservation_info_html = "ผู้จอง: <strong>" . htmlspecialchars($reservation['student_name']) . "</strong> (รหัส: " . htmlspecialchars($reservation['student_id']) . ")" . "<br>"
-                                . "เวลาที่จอง: " . $checkin_time_str . " - " . $checkout_time_str . " น.";
+                            $has_pending_checkin = true;
                         }
-                        // ➡️ END: เงื่อนไขการแสดงผลตามสถานะเช็คอิน
                     }
-            ?>
-                    <div class="room-card">
-                        <div class="room-info">
-                            <h3 class="room-name"><i class="fas fa-building" style="margin-right: 5px;"></i> <?= htmlspecialchars($room_name) ?></h3>
-                            <p class="room-status <?= $status_class ?>">
-                                <i class="fas fa-circle"></i> สถานะ: **<?= $status_text ?>**
-                            </p>
 
-                            <div class="reservation-detail">
-                                <?= $reservation_info_html ?>
-                            </div>
+                    // ลำดับความสำคัญ: กำลังใช้งาน > รอ Check-in
+                    if ($has_checked_in) {
+                        $status_class = 'in-use';
+                        $status_text = 'กำลังใช้งาน';
 
-                            <div class="capacity-info">
-                                <i class="fas fa-users"></i> ความจุ: **<?= htmlspecialchars($capacity) ?>** คน
-                            </div>
+                        // แสดงปุ่ม Check-out สำหรับการจองที่เช็คอินแล้ว
+                        $current_use_reservation = array_values(array_filter($reservation_list, function ($r) {
+                            return $r['is_checked_in_db'];
+                        }))[0]; // ดึงรายการที่กำลังใช้งานอันแรก (ถ้ามี)
 
-                            <?= $countdown_html ?>
-                        </div>
-                        <?= $action_button_html ?>
-                    </div>
-            <?php
+                        if ($current_use_reservation) {
+                            // ใช้ปุ่ม Check-out ที่พาไปหน้า checkin_new เพื่อเคลียร์สถานะ
+                            $action_button_html = '<a href="admin_checkin_new.php?checkout_id=' . htmlspecialchars($current_use_reservation['reservation_id']) . '" 
+                                                   onclick="return confirm(\'คุณแน่ใจหรือไม่ว่าต้องการสิ้นสุดการใช้งาน (Check-out) สำหรับรหัสการจองนี้?\')"
+                                                   class="btn-action btn-checkout"><i class="fas fa-sign-out-alt"></i> Check-out</a>';
+                        }
+                    } elseif ($has_pending_checkin) {
+                        $status_class = 'reserved';
+                        $status_text = 'รอ Check-in';
+
+                        // แสดงปุ่ม Check-in สำหรับรายการที่รอ Check-in (รายการแรก)
+                        $pending_reservation = array_values(array_filter($reservation_list, function ($r) {
+                            return !$r['is_checked_in_db'];
+                        }))[0]; // ดึงรายการที่รอเช็คอินอันแรก
+
+                        if ($pending_reservation) {
+                            // ⭐ สำคัญ: ลิงก์ Check-in ไปยังหน้า admin_checkin_new.php ด้วย GET request
+                            $action_button_html = '<a href="admin_checkin_new.php?reservation_id=' . htmlspecialchars($pending_reservation['reservation_id']) . '" 
+                                                   class="btn-action btn-checkin"><i class="fas fa-sign-in-alt"></i> **Check-in** (แก้ไข/บันทึก)</a>'; //
+                        }
+                    }
                 }
-            } else {
-                echo "<p style='text-align: center; width: 100%;'>ไม่พบห้องศึกษาในระบบ</p>";
-            }
-            ?>
+                ?>
+
+                <div class="room-card <?php echo $status_class; ?>" data-room-id="<?php echo htmlspecialchars($room_id); ?>">
+                    <div class="room-name">
+                        <i class="fas fa-chair"></i> <?php echo htmlspecialchars($room['room_name']); ?>
+                    </div>
+                    <p>ความจุ: **<?php echo htmlspecialchars($room['capacity']); ?>** ที่นั่ง</p>
+                    <span class="status-tag <?php echo $status_class; ?>"><i class="fas fa-lightbulb"></i> สถานะ: <?php echo $status_text; ?></span>
+
+                    <div class="reservation-info">
+                        <?php if ($has_active_reservation) : ?>
+                            <p><strong>รายการจองที่กำลัง Active:</strong></p>
+                            <div class="reservation-list">
+                                <?php foreach ($reservation_list as $reservation) :
+                                    $is_current_use = $reservation['is_checked_in_db'];
+                                    $item_class = $is_current_use ? 'current-use' : 'pending-checkin';
+                                    $item_status = $is_current_use ? '<span style="color: #28a745;">ใช้งานอยู่</span>' : '<span style="color: #ff9800;">รอ Check-in</span>';
+                                    $checkout_str = $reservation['checkout_datetime_obj'] ? $reservation['checkout_datetime_obj']->format('H:i') : 'N/A';
+                                ?>
+                                    <div class="reservation-item <?php echo $item_class; ?>">
+                                        <p>รหัส: **<?php echo htmlspecialchars($reservation['reservation_id']); ?>** (<?php echo $item_status; ?>)</p>
+                                        <p>ผู้จอง: **<?php echo htmlspecialchars($reservation['student_name']); ?>** (<?php echo htmlspecialchars($reservation['student_id']); ?>)</p>
+                                        <p>สิ้นสุดเวลา: **<?php echo $checkout_str; ?>** น.</p>
+                                        <?php if ($is_current_use) : ?>
+                                            <div class="countdown" id="countdown-<?php echo htmlspecialchars($reservation['reservation_id']); ?>" data-checkout-time="<?php echo htmlspecialchars($reservation['checkout_datetime_obj']->format('Y-m-d H:i:s')); ?>">
+                                                <i class="fas fa-spinner fa-spin"></i> กำลังคำนวณ...
+                                            </div>
+                                        <?php endif; ?>
+                                    </div>
+                                <?php endforeach; ?>
+                            </div>
+                        <?php else : ?>
+                            <p><strong>ไม่มีการจองที่กำลัง Active</strong></p>
+                        <?php endif; ?>
+                    </div>
+
+                    <?php echo $action_button_html; ?>
+                </div>
+            <?php endforeach; ?>
         </div>
+
     </div>
 
     <script>
+        // 🚀 NEW: Menu Toggle Function
         function toggleMenu() {
             document.getElementById("menu-links").classList.toggle("show");
         }
@@ -609,12 +554,15 @@ if ($result_reserved && $result_reserved->num_rows > 0) {
             }
         }
 
-        // ฟังก์ชัน Universal สำหรับนับถอยหลัง
-        document.addEventListener('DOMContentLoaded', function() {
-            const countdowns = document.querySelectorAll('.room-countdown-timer');
 
-            countdowns.forEach(countdownElement => {
-                const checkoutTimestamp = parseInt(countdownElement.getAttribute('data-timestamp'));
+        // Countdown Timer Logic
+        document.addEventListener('DOMContentLoaded', function() {
+            const countdownElements = document.querySelectorAll('.countdown');
+
+            countdownElements.forEach(countdownElement => {
+                const checkoutTimeStr = countdownElement.getAttribute('data-checkout-time');
+                // Convert YYYY-MM-DD HH:MM:SS to a recognizable format for Date constructor
+                const checkoutTimestamp = new Date(checkoutTimeStr.replace(/-/g, "/")).getTime();
 
                 if (checkoutTimestamp > 0) {
 

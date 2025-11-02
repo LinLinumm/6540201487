@@ -53,7 +53,7 @@ $selected_year = isset($_POST['selected_year']) ? (int)$_POST['selected_year'] :
 $start_year = $current_year - 5;
 $end_year = $current_year + 1;
 
-// 1. ดึงชื่อห้องทั้งหมด (สำหรับหัวตารางคอลัมน์)
+// 1. ดึงชื่อห้องทั้งหมด (เพื่อใช้ในการคำนวณผลรวม แม้จะไม่ได้แสดงทั้งหมดในกราฟ)
 $room_names = [];
 $sql_rooms = "SELECT room_name FROM study_rooms ORDER BY room_id";
 $result_rooms = $conn->query($sql_rooms);
@@ -81,6 +81,9 @@ $month_names_th = [
 ];
 $col_totals = array_fill_keys($room_names, 0); // เก็บผลรวมรายห้อง
 $grand_total = 0;
+
+// ⭐ NEW: เก็บชื่อห้องที่มีการจองจริง
+$rooms_with_reservations = [];
 
 // SQL Query: นับจำนวนการเข้าใช้งาน (นับเฉพาะที่มีการ Check-in) ในแต่ละห้องแยกตามเดือน
 $sql_report = "
@@ -114,6 +117,9 @@ if ($stmt_report) {
             $room_name = $row['room_name'];
             $count = (int)$row['usage_count'];
 
+            // ⭐ NEW: เพิ่มชื่อห้องที่มีข้อมูลการจอง
+            $rooms_with_reservations[$room_name] = true;
+
             if (!isset($report_data[$month])) {
                 // เริ่มต้นข้อมูลสำหรับเดือนใหม่ด้วย 0 ทุกห้อง
                 $report_data[$month] = array_fill_keys($room_names, 0);
@@ -130,28 +136,35 @@ if ($stmt_report) {
     $stmt_report->close();
 }
 
+// ⭐ NEW: กำหนดรายการห้องที่จะแสดงในกราฟ (เฉพาะห้องที่มีการจอง)
+$display_room_names = array_keys($rooms_with_reservations);
+
 // ----------------------------------------------------
-// ⭐ NEW: Data Preparation for Chart.js (Multi-Line Chart: Monthly Check-ins per Room)
+// ⭐ EDITED: Data Preparation for Chart.js (Multi-Bar Chart: Monthly Check-ins per Room)
 // ----------------------------------------------------
 $chart_datasets = [];
 // ชุดสีที่หลากหลาย
 $colors = ['#1e88e5', '#4caf50', '#ff9800', '#f44336', '#9c27b0', '#00bcd4', '#8bc34a', '#ffeb3b', '#607d8b', '#795548', '#e91e63', '#03a9f4'];
 $color_index = 0;
 
-foreach ($room_names as $room_name) {
+// เปลี่ยนการวนลูปจาก $room_names เป็น $display_room_names เพื่อแสดงเฉพาะห้องที่มีการจอง
+foreach ($display_room_names as $room_name) {
     $monthly_data = [];
     for ($m = 1; $m <= 12; $m++) {
         // ดึงจำนวนการใช้งานของห้องนั้นในแต่ละเดือน (หรือ 0 หากไม่มีข้อมูล)
+        // ตรวจสอบว่ามีข้อมูลเดือนนั้นและห้องนั้นอยู่ใน $report_data หรือไม่
         $monthly_data[] = $report_data[$m][$room_name] ?? 0;
     }
+
+    $backgroundColor = $colors[$color_index % count($colors)] . 'D0'; // เพิ่มความทึบของสี
+    $borderColor = $colors[$color_index % count($colors)];
 
     $chart_datasets[] = [
         'label' => $room_name,
         'data' => $monthly_data,
-        'borderColor' => $colors[$color_index % count($colors)],
-        'backgroundColor' => $colors[$color_index % count($colors)] . '40', // Semi-transparent fill
-        'fill' => false,
-        'tension' => 0.4, // ทำให้กราฟโค้งมน
+        'borderColor' => $borderColor, // กำหนดสีขอบแท่ง
+        'backgroundColor' => $backgroundColor, // กำหนดสีพื้นหลังแท่ง
+        'borderWidth' => 1, // เพิ่มความหนาของขอบ
     ];
     $color_index++;
 }
@@ -421,17 +434,18 @@ $conn->close();
     <div class="header">
         <h1><i class="fas fa-chart-line"></i> รายงานสถิติ</h1>
         <div class="user-info">
-            ยินดีต้อนรับ, <?= htmlspecialchars($admin_name) ?>
+            <?= htmlspecialchars($admin_name) ?>
         </div>
         <div class="menu">
             <i class="fas fa-bars hamburger-icon" onclick="toggleMenu()"></i>
-            <ul class="menu-links" id="menu-links">
+            <ul class="menu-links">
                 <li><a href="admin_dashboard.php"><i class="fas fa-home"></i> หน้าหลัก</a></li>
-                <li><a href="admin_checkin.php"><i class="fas fa-sign-in-alt"></i> เช็คอิน</a></li>
-                <li><a href="admin_check_rooms.php"><i class="fas fa-door-open"></i> สถานะห้อง</a></li>
-                <li><a href="admin_room_reports.php" class="active"><i class="fas fa-chart-line"></i> รายงาน</a></li>
+                <li><a href="admin_checkin_new.php"><i class="fas fa-sign-in-alt"></i> เช็คอิน</a></li>
+                <li><a href="admin_check_rooms.php" class="active"><i class="fas fa-door-open"></i> สถานะห้อง</a></li>
+                <li><a href="admin_room_reports.php"><i class="fas fa-chart-line"></i> รายงาน</a></li>
                 <li><a href="admin_manage_rooms.php"><i class="fas fa-tasks"></i> จัดการห้อง</a></li>
                 <li><a href="admin_opening_hours.php"><i class="fas fa-clock"></i> เวลาทำการ</a></li>
+                <li><a href="admin_manage_members.php" class="active"><i class="fas fa-users-cog"></i> จัดการสมาชิก</a></li>
                 <li class="logout"><a href="logout.php"><i class="fas fa-sign-out-alt"></i> ออกจากระบบ</a></li>
             </ul>
         </div>
@@ -439,7 +453,7 @@ $conn->close();
 
     <div class="container">
         <div class="report-header">
-            <h2><i class="fas fa-chart-line"></i> กราฟแสดงสถิติการใช้งานห้องตามเดือน (พ.ศ. <?= htmlspecialchars($selected_year + 543) ?>)</h2>
+            <h2><i class="fas fa-chart-bar"></i> กราฟแสดงสถิติการใช้งานห้องตามเดือน (พ.ศ. <?= htmlspecialchars($selected_year + 543) ?>)</h2>
             <form method="POST" class="year-form">
                 <label for="selected_year">เลือกปี:</label>
                 <select name="selected_year" id="selected_year">
@@ -455,14 +469,14 @@ $conn->close();
 
         <p style="margin-top: 15px; color: #555;">*จำนวนครั้งที่นับคือ **จำนวนการจอง** ที่มีการ **เช็คอิน** สำเร็จ</p>
 
-        <?php if (!empty($room_names)): ?>
+        <?php if (!empty($display_room_names)): ?>
             <div class="chart-container">
                 <canvas id="monthlyUsageChart"></canvas>
             </div>
 
             <p style="text-align: center; margin-top: 20px; font-weight: bold;">สรุปยอดรวมการใช้งานทั้งปี: <?= number_format($grand_total) ?> ครั้ง</p>
         <?php else: ?>
-            <p class="no-data"><i class="fas fa-exclamation-circle"></i> ไม่มีข้อมูลห้องศึกษาในระบบ หรือไม่มีข้อมูลการใช้งานห้องแยกตามเดือนในปีที่เลือก</p>
+            <p class="no-data"><i class="fas fa-exclamation-circle"></i> ไม่มีข้อมูลการใช้งานห้องศึกษาในปี พ.ศ. <?= htmlspecialchars($selected_year + 543) ?> นี้</p>
         <?php endif; ?>
     </div>
 
@@ -484,7 +498,7 @@ $conn->close();
         }
 
         // ----------------------------------------------------
-        // ⭐ NEW: Chart.js Rendering Logic
+        // ⭐ EDITED: Chart.js Rendering Logic (Bar Chart)
         // ----------------------------------------------------
         document.addEventListener('DOMContentLoaded', function() {
             const chartLabels = <?= $chart_labels ?>; // ['ม.ค.', 'ก.พ.', ...]
@@ -493,14 +507,14 @@ $conn->close();
             if (chartDatasets.length > 0) {
                 const ctx = document.getElementById('monthlyUsageChart').getContext('2d');
                 new Chart(ctx, {
-                    type: 'line', // เลือกชนิดกราฟเป็น Line Chart
+                    type: 'bar', // กำหนดเป็นกราฟแท่ง
                     data: {
                         labels: chartLabels,
                         datasets: chartDatasets
                     },
                     options: {
                         responsive: true,
-                        maintainAspectRatio: false, // ใช้ความสูงที่กำหนดใน CSS
+                        maintainAspectRatio: false,
                         plugins: {
                             legend: {
                                 position: 'bottom',
@@ -517,10 +531,11 @@ $conn->close();
                                 }
                             },
                             tooltip: {
-                                mode: 'index',
-                                intersect: false,
+                                mode: 'nearest',
+                                intersect: true,
                                 callbacks: {
                                     title: function(tooltipItems) {
+                                        // แสดงชื่อเดือน
                                         return 'เดือน ' + tooltipItems[0].label;
                                     },
                                     label: function(context) {
@@ -539,7 +554,8 @@ $conn->close();
                                 title: {
                                     display: true,
                                     text: 'เดือน'
-                                }
+                                },
+                                stacked: false,
                             },
                             y: {
                                 beginAtZero: true,
@@ -554,7 +570,8 @@ $conn->close();
                                             return value;
                                         }
                                     }
-                                }
+                                },
+                                stacked: false,
                             }
                         }
                     }

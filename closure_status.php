@@ -333,7 +333,7 @@ function toThaiDate($dateStr)
                 <a href="#" class="dropbtn" onclick="toggleDropdown()">เมนู <i class="fas fa-caret-down"></i></a>
                 <div id="dropdownContent" class="dropdown-content">
                     <a href="member.php">หน้าหลัก</a>
-                    <a href="search_rooms.php">ค้นหาห้อง</a>
+                    <a href="search_rooms_new.php">ค้นหาห้อง</a>
                     <a href="closure_status.php">วันเปิด-ปิด</a>
                     <a href="profile.php">ข้อมูลส่วนตัว</a>
                     <a href="logout.php">ออกจากระบบ</a>
@@ -345,7 +345,7 @@ function toThaiDate($dateStr)
     <div class="container">
 
         <div class="search-container">
-            <form action="search_rooms.php" method="get">
+            <form action="search_rooms_new.php" method="get">
                 <input type="search" name="query" placeholder="ค้นหาห้อง (ชื่อหรือรหัส)" required>
                 <button type="submit"><i class="fas fa-search"></i> ค้นหา</button>
             </form>
